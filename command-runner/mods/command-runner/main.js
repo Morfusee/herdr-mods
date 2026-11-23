@@ -442,7 +442,7 @@ export default class CommandRunner extends View {
           .role("list_box")
           .accessibility_label(fields[key])
           .p(4)
-          .h(Math.min(218, Math.max(1, height - 50), itemHeight * Math.max(1, options.length) + 8))
+          .h(Math.min(428, Math.max(1, height - 50), itemHeight * Math.max(1, options.length) + 8))
           .track_scroll(this.listScroll)
           .overflow_y_scrollbar()
           .when(!options.length, (el) =>
