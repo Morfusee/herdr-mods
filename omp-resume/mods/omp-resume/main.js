@@ -15,6 +15,7 @@ import {
   spaces,
   terminals,
   theme,
+  window,
   writeTextFile,
 } from "herdr";
 import {
@@ -47,6 +48,28 @@ function signature(state) {
       t.labels?.[ATTEMPT_LABEL],
     ]),
   });
+}
+
+async function windowsShuttingDown() {
+  const result = await exec(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      `$ErrorActionPreference = 'Stop'
+Add-Type -Namespace OmpResume -Name Metrics -MemberDefinition '[DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);'
+[Console]::Write([OmpResume.Metrics]::GetSystemMetrics(0x2000))`,
+    ],
+    { timeout: 5000 },
+  );
+  const value = result.stdout.trim();
+  if (result.code !== 0 || !/^-?\d+$/.test(value)) {
+    throw new Error(
+      `Cannot verify Windows shutdown state; OMP registry left untouched: ${result.stderr.trim() || value}`,
+    );
+  }
+  return Number(value) !== 0;
 }
 
 export default class OmpResume extends View {
@@ -126,8 +149,22 @@ export default class OmpResume extends View {
         const text = await readTextFile(path);
         const saved = decodeRegistry(text);
         await this.restore(saved, cx);
-        const current = snapshot();
-        const registry = reconcileRegistry(saved, current);
+        let registry = reconcileRegistry(saved, snapshot());
+        if (
+          window()?.platform === "windows" &&
+          saved.sessions.some(
+            (old) =>
+              !registry.sessions.some(
+                (record) => record.terminal === old.terminal && record.createdMs === old.createdMs,
+              ),
+          )
+        ) {
+          // Windows teardown can bring the original shell forward before Herdr exits.
+          if (await windowsShuttingDown()) {
+            return;
+          }
+          registry = reconcileRegistry(saved, snapshot());
+        }
         const next = JSON.stringify(registry, null, 2) + "\n";
         if (next !== text) await writeTextFile(path, next, text);
         if (shared("omp-resume.registered") !== registry.sessions.length)
